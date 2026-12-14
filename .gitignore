@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Environment & Local Data
+.env
+*.db
+*.sqlite3
+storage/captures/*
+!storage/captures/.gitkeep
+
+# YOLO / Training outputs
+runs/
+weights/*.tmp
