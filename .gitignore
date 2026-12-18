@@ -27,3 +27,7 @@ storage/captures/*
 # YOLO / Training outputs
 runs/
 weights/*.tmp
+
+#test 
+samples/tv3/
+models/easyocr/*.pth
