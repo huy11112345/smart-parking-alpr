@@ -8,7 +8,9 @@ BASE_DIR = Path(__file__).resolve().parent
 MODELS_DIR = BASE_DIR / "models"
 PLATE_MODEL_PATH = MODELS_DIR / "best_plate.pt"
 COCO_MODEL_PATH = MODELS_DIR / "yolov8n.pt"
-EASYOCR_MODEL_DIR = MODELS_DIR / "easyocr"
+OCR_MODEL_NAME = "cct-s-v2-global-model"
+OCR_MODEL_DIR = MODELS_DIR / "ocr"
+EASYOCR_MODEL_DIR = MODELS_DIR / "easyocr"  # giữ tương thích cho đối chứng Baseline
 
 # Cơ sở dữ liệu & ảnh chụp vào/ra
 DB_PATH = BASE_DIR / "parking.db"

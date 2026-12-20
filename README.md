@@ -6,7 +6,7 @@
 ## 1. Công nghệ & Quy ước dùng chung
 * **Ngôn ngữ:** Python 3.10+ (100% Python, hỗ trợ chạy **Offline** khi bảo vệ)
 * **AI Phát hiện xe & biển số:** `Ultralytics YOLO` (YOLOv8n / YOLO11n)
-* **Xử lý ảnh & OCR:** `OpenCV` + `EasyOCR` (biển 1 dòng & 2 dòng Việt Nam)
+* **Xử lý ảnh & OCR:** `OpenCV` + `fast-plate-ocr` (`cct-s-v2-global-model`, ONNX ~5 MB, ~50ms/ảnh CPU; có thực nghiệm đối chứng với `EasyOCR`)
 * **Cơ sở dữ liệu:** `SQLite` (`sqlite3`) + `Pandas`
 * **Giao diện vận hành:** `Streamlit` + `Plotly` (3 tab, mô phỏng barrier & chế độ Tự động / Bán tự động)
 * **Quy ước dữ liệu:**
@@ -28,7 +28,7 @@ smart-parking-alpr/
 │   ├── controller.py       # TV1: Luồng Vào/Ra, process_video(), AUTO_OPEN / MANUAL_CONFIRM / DENY
 │   ├── detector.py         # TV2: YOLO phát hiện loại xe, cắt biển số & select_best_frame()
 │   ├── preprocess.py       # TV3: Tiền xử lý ảnh biển số (OpenCV)
-│   ├── ocr.py              # TV3: EasyOCR offline đọc biển 1 dòng & 2 dòng
+│   ├── ocr.py              # TV3: fast-plate-ocr (ONNX) đọc biển 1 dòng & 2 dòng (~50ms CPU)
 │   └── postprocess.py      # TV3: Chuẩn hóa Regex biển VN & make_plate_key()
 ├── database/
 │   ├── __init__.py
@@ -36,8 +36,8 @@ smart-parking-alpr/
 ├── scripts/
 │   └── eval_e2e.py         # TV1: Đánh giá End-to-End toàn hệ thống (Mục 4.6)
 ├── models/
-│   ├── easyocr/            # TV3: Tải sẵn trọng số EasyOCR chạy offline
-│   └── .gitkeep            # TV2: Đặt best_plate.pt & yolov8n.pt tại models/
+│   ├── easyocr/            # TV3: Trọng số EasyOCR (nếu chạy đối chứng Baseline)
+│   └── .gitkeep            # TV2: Đặt best_plate.pt & yolov8n.pt tại models/ (fast-plate-ocr tự cache offline)
 ├── storage/captures/       # Ảnh chụp xe vào/ra theo ngày (YYYYMMDD/)
 ├── samples/                # Ảnh/video mẫu kiểm thử chung
 ├── requirements.txt
