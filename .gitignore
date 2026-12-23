@@ -27,7 +27,9 @@ storage/captures/*
 # YOLO / Training outputs
 runs/
 weights/*.tmp
+datasets/
+_tmp_preview/
 
-#test 
+# Local test & OCR weights cache
 samples/tv3/
 models/easyocr/*.pth
