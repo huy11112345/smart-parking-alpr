@@ -32,4 +32,5 @@ _tmp_preview/
 
 # Local test & OCR weights cache
 samples/tv3/
+samples/tv2/
 models/easyocr/*.pth
