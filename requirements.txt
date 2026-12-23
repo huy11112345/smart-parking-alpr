@@ -1,6 +1,7 @@
 ultralytics>=8.3.0
 opencv-python>=4.9.0
-easyocr>=1.7.1
+fast-plate-ocr[onnx]>=1.0.0
+easyocr>=1.7.1  # tùy chọn: giữ để chạy đối chứng Baseline (Chương 4.3)
 streamlit>=1.36.0
 pandas>=2.2.0
 plotly>=5.22.0

@@ -2,7 +2,7 @@
 
 > **Đề tài 20 (Hình thức 1 – Mức 3):** Xây dựng ứng dụng nhận diện biển số xe và phương tiện hỗ trợ tự động hóa quy trình quản lý bãi đỗ xe  
 > **Phiên bản:** 1.0 (Khởi tạo Tuần 1 – Chốt chung cho 5 thành viên TV1–TV5)  
-> **Ngôn ngữ & Nền tảng:** 100% Python (`Ultralytics YOLO`, `OpenCV`, `EasyOCR`, `SQLite`, `Streamlit`, `Plotly`) — hỗ trợ chạy **Offline 100%** khi bảo vệ.
+> **Ngôn ngữ & Nền tảng:** 100% Python (`Ultralytics YOLO`, `OpenCV`, `fast-plate-ocr` ONNX, `SQLite`, `Streamlit`, `Plotly`) — có đối chứng thực nghiệm với `EasyOCR`, hỗ trợ chạy **Offline 100%** khi bảo vệ.
 
 ---
 
@@ -29,7 +29,7 @@ flowchart TD
 
     D --> E{"Tìm thấy<br/>plate_crop?"}
     E -- "Không (None)" --> M["MANUAL_CONFIRM<br/>Giữ barrier đóng, nhân viên nhập/xác nhận tay"]
-    E -- "Có" --> F["BƯỚC 2: Xử lý ảnh & OCR (TV3)<br/>preprocess → EasyOCR (1-2 dòng) → normalize VN + make_plate_key()"]
+    E -- "Có" --> F["BƯỚC 2: Xử lý ảnh & OCR (TV3)<br/>preprocess → fast-plate-ocr ONNX (1-2 dòng) → normalize VN + make_plate_key()"]
 
     F --> G["BƯỚC 3: Điều phối nghiệp vụ<br/>controller.py (TV1) + db.py (TV4)<br/>Lưu ảnh storage/captures/YYYYMMDD/"]
     G --> H{"Làn Vào hay Làn Ra?"}
@@ -61,7 +61,7 @@ flowchart TD
 | **4** | **TV4** | `database/db.py` | `plate_key`, thông tin phiên, đường dẫn ảnh, vé tháng | Lưu/cập nhật `parking.db`, tính phí, tìm ứng viên gần đúng, thống kê & xuất file CSV |
 
 > **Ghi chú riêng cho TV3 (Xử lý ảnh & OCR):**  
-> TV3 nằm trọn ở **Bước 2**. TV3 **không cần** đụng vào CSDL hay giao diện — chỉ cần đảm bảo nhận đúng `plate_crop` (ảnh BGR cắt riêng biển số từ TV2), tiền xử lý bằng OpenCV, chạy EasyOCR đọc chuẩn cả biển 1 dòng & 2 dòng, hậu xử lý theo Regex biển VN và trả về đúng `dict` chuẩn + hàm `make_plate_key()` để TV1 và TV4 gọi lại.
+> TV3 nằm trọn ở **Bước 2**. TV3 **không cần** đụng vào CSDL hay giao diện — chỉ cần đảm bảo nhận đúng `plate_crop` (ảnh BGR cắt riêng biển số từ TV2), tiền xử lý chuẩn hóa kích thước bằng OpenCV, chạy `fast-plate-ocr` (`cct-s-v2-global-model`, ONNX) đọc chuẩn cả biển 1 dòng & 2 dòng, hậu xử lý theo Regex biển VN và trả về đúng `dict` chuẩn + hàm `make_plate_key()` để TV1 và TV4 gọi lại.
 
 ---
 
@@ -79,9 +79,9 @@ flowchart TD
 * **FR1.3:** Hỗ trợ chọn khung hình tốt nhất (`select_best_frame`) khi đầu vào là video (lấy mẫu 3–5 fps, chọn khung có `plate_conf` cao, ảnh nét theo phương sai Laplacian, ưu tiên xe gần camera nhất).
 
 #### Nhóm FR2 — Tiền xử lý ảnh, OCR & chuẩn hóa biển số VN (TV3)
-* **FR2.1:** Tiền xử lý `plate_crop` bằng OpenCV: phóng to ảnh nhỏ, chuyển xám, cân bằng tương phản cục bộ (CLAHE), lọc nhiễu nhẹ và chỉnh nghiêng (*deskew*).
-* **FR2.2:** Đọc ký tự bằng EasyOCR (chạy offline từ `models/easyocr/`), phân cụm khung chữ theo trục tung để ghép đúng thứ tự cho cả **biển 1 dòng** và **biển 2 dòng**.
-* **FR2.3:** Chuẩn hóa chuỗi đọc được theo quy chuẩn biển số VN (Regex + tự sửa cặp ký tự dễ nhầm theo vị trí chữ/số: `O↔0`, `I↔1`, `B↔8`, `S↔5`, `Z↔2`), tính điểm tin cậy `ocr_conf` (trung bình có trọng số theo số ký tự của từng vùng chữ) và cờ `is_valid_format`.
+* **FR2.1:** Tiền xử lý `plate_crop` bằng OpenCV: chuẩn hóa kích thước (`MIN_HEIGHT_PX` – `MAX_HEIGHT_PX`), giữ ảnh màu BGR/RGB sạch cho `fast-plate-ocr` (tùy chọn nắn nghiêng *deskew* khi cần).
+* **FR2.2:** Đọc ký tự bằng **`fast-plate-ocr`** (`cct-s-v2-global-model`, kiến trúc CCT chạy trên ONNX Runtime, hỗ trợ trực tiếp cả **biển 1 dòng** và **biển 2 dòng**); lưu lại kết quả thử nghiệm **EasyOCR** ở Tuần 1 làm mốc đối chứng Baseline cho Chương 4.3.
+* **FR2.3:** Chuẩn hóa chuỗi đọc được theo quy chuẩn biển số VN (Regex + tự sửa cặp ký tự dễ nhầm theo vị trí chữ/số: `O↔0`, `I↔1`, `B↔8`, `S↔5`, `Z↔2`, loại trừ chữ `I/O/Q` ở vị trí seri thứ 4), tính điểm tin cậy `ocr_conf` trung bình các ký tự hợp lệ và cờ `is_valid_format`.
 * **FR2.4:** Cung cấp hàm dùng chung `make_plate_key(plate_number)` chuyển `"29B1-123.45"` → `"29B112345"` cho TV1 và TV4.
 
 #### Nhóm FR3 — Điều phối Vào/Ra & Tự động hóa (TV1)
@@ -105,9 +105,9 @@ flowchart TD
 * **FR5.4:** `app.py` chỉ gọi hàm qua `core/controller.py` và `database/db.py`, **không** viết câu lệnh SQL trực tiếp.
 
 ### 3.3. Yêu cầu phi chức năng (Non-Functional Requirements)
-* **NFR1 – Hiệu năng:** Chạy được trên CPU laptop thông thường; bước OCR mục tiêu `< 0.5–1.0 giây/ảnh`; xử lý video lấy mẫu `3–5 fps` để tránh treo giao diện.
+* **NFR1 – Hiệu năng:** Chạy được trên CPU laptop thông thường; bước OCR với `fast-plate-ocr` đạt thực tế `~40–65 ms/ảnh` (vượt xa mục tiêu `< 0.5–1.0 giây/ảnh`); xử lý video lấy mẫu `3–5 fps` để tránh treo giao diện.
 * **NFR2 – Độ chính xác:** Detection đạt `mAP@0.5 >= 0.90` trên tập validation; ngưỡng `AUTO_THRESHOLD` được TV3 hiệu chỉnh ở Tuần 4 sao cho tỷ lệ mở cổng sai $\le 1\text{--}2\%$.
-* **NFR3 – Chạy Offline 100%:** Toàn bộ trọng số (`models/yolov8n.pt`, `models/best_plate.pt`, `models/easyocr/`) được tải sẵn cục bộ trước buổi bảo vệ.
+* **NFR3 – Chạy Offline 100%:** Toàn bộ trọng số (`models/yolov8n.pt`, `models/best_plate.pt`, cùng model ONNX `cct_s_v2_global.onnx` ~5 MB đã cache sẵn) hoạt động cục bộ trước buổi bảo vệ không cần Internet.
 * **NFR4 – Tính nhất quán dữ liệu:** Chỉ dùng 3 giá trị loại xe `"car" | "motorbike" | "unknown"`; mọi truy vấn biển số trong DB dùng `plate_key`.
 * **NFR5 – Quản lý mã nguồn:** Không ai commit trực tiếp lên `main`; mọi thay đổi đi qua nhánh riêng (`feat/tv1-controller` .. `feat/tv5-ui`) và Pull Request (PR của TV1 do một thành viên khác review chéo).
 
@@ -125,7 +125,7 @@ flowchart TD
 | Hạng mục | BẮT BUỘC có ở MVP (Cuối Tuần 3 – M3) | Hoàn thiện ở Tuần 4–5 (M4–M5) |
 | :--- | :--- | :--- |
 | **Detection (TV2)** | Nhận diện được `car`/`motorbike`, cắt được `plate_crop` ổn định trên ảnh rõ; có bản đầu `select_best_frame()`. | Chạy đánh giá chính thức trên tập test, xuất biểu đồ `mAP`, P-R curve, Loss, phân tích lỗi (Mục 4.2 & 4.5). |
-| **OCR (TV3)** | Tiền xử lý + EasyOCR đọc đúng biển VN **1 dòng & 2 dòng** trên ảnh rõ, trả về `plate_number`, `plate_key`, `ocr_conf`, `is_valid_format`. | Test trên 100–200 ảnh đa điều kiện (mờ, nghiêng, tối), vẽ đường cong hiệu chỉnh `AUTO_THRESHOLD`, bảng so sánh trước/sau hậu xử lý (Mục 4.3 & 4.5). |
+| **OCR (TV3)** | Tiền xử lý + `fast-plate-ocr` đọc đúng biển VN **1 dòng & 2 dòng** trên ảnh rõ, trả về `plate_number`, `plate_key`, `ocr_conf`, `is_valid_format`. | Test trên 100–200 ảnh đa điều kiện (mờ, nghiêng, tối), bảng đối chứng **EasyOCR vs `fast-plate-ocr`**, đường cong hiệu chỉnh `AUTO_THRESHOLD`, so sánh trước/sau hậu xử lý (Mục 4.3 & 4.5). |
 | **Controller (TV1)** | Chạy thông luồng Vào → Lưu bãi → Ra → Đối chiếu & tính phí; hoạt động đủ `AUTO_OPEN`, `MANUAL_CONFIRM`, `DENY`. | Chạy `scripts/eval_e2e.py` trên $\ge 50$ cặp vào/ra lấy số liệu Mục 4.6; cập nhật `AUTO_THRESHOLD` cuối cùng. |
 | **Database (TV4)** | Đủ 4 bảng SQLite, lưu/tìm phiên theo `plate_key`, tính phí, quản lý vé tháng, ghi log. | Xử lý triệt để ca biên, tạo dữ liệu mẫu 7 ngày sạch đẹp cho biểu đồ, kiểm tra xuất CSV mở chuẩn Excel. |
 | **UI & QA (TV5)** | Giao diện 3 tab chạy End-to-End được với AI thật (ảnh tĩnh + webcam/video), sửa tay được ở chế độ bán tự động. | Chạy đủ 10–12 Test cases (Pass 100% ca trọng yếu), chụp ảnh sắc nét Mục 4.4, làm Slide & quay video demo dự phòng. |
@@ -140,7 +140,7 @@ flowchart TD
 
 ## 5. Tóm tắt Hợp đồng giao tiếp (Interface Contract)
 
-* **`config.py` (TV1):** `AUTO_THRESHOLD`, `PLATE_MODEL_PATH`, `COCO_MODEL_PATH`, `EASYOCR_MODEL_DIR`, `DB_PATH`, `CAPTURES_DIR`, `VALID_VEHICLE_TYPES`.
+* **`config.py` (TV1):** `AUTO_THRESHOLD`, `PLATE_MODEL_PATH`, `COCO_MODEL_PATH`, `OCR_MODEL_NAME`, `OCR_MODEL_DIR`, `DB_PATH`, `CAPTURES_DIR`, `VALID_VEHICLE_TYPES`.
 * **`core/detector.py` (TV2):**
   * `detect_vehicle_and_plate(image_bgr) -> dict`
   * `select_best_frame(frames) -> tuple[np.ndarray, dict]`
