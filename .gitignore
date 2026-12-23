@@ -27,3 +27,5 @@ storage/captures/*
 # YOLO / Training outputs
 runs/
 weights/*.tmp
+datasets/
+_tmp_preview/
