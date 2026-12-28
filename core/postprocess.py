@@ -18,10 +18,11 @@ VN_KEY_RE = re.compile(r"^\d{2}[A-Z]{1,2}\d{4,6}$")
 
 
 def make_plate_key(plate_number: str) -> str:
-    """'29B1-123.45' -> '29B112345'. Dùng chung cho TV1 và TV4."""
+    """'29B1-123.45' -> '29B112345'; '29-MĐ1 001.60' -> '29MD100160'. Dùng chung cho TV1 và TV4."""
     if not plate_number:
         return ""
-    return re.sub(r"[^A-Z0-9]", "", str(plate_number).upper())
+    text = str(plate_number).upper().replace("Đ", "D")
+    return re.sub(r"[^A-Z0-9]", "", text)
 
 
 def _fix_positions(key: str) -> str:

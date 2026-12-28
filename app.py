@@ -24,6 +24,16 @@ st.set_page_config(
 )
 
 
+@st.cache_resource
+def _ensure_database_initialized() -> bool:
+    """Đảm bảo 4 bảng SQLite và bảng giá mặc định đã sẵn sàng ngay khi mở ứng dụng."""
+    db.init_db()
+    return True
+
+
+_ensure_database_initialized()
+
+
 def responsive_kwargs() -> dict[str, Any]:
     """Chọn tham số responsive theo phiên bản Streamlit."""
     try:
@@ -165,12 +175,12 @@ def show_manual_entry_form(key: str, result: dict[str, Any], image_bgr: np.ndarr
 
     with st.form(f"{key}_manual_entry_form"):
         plate = st.text_input("Biển số", value=result.get("plate_number", ""))
+        billable_types = ["car", "motorbike"]
+        default_vtype = result.get("vehicle_type") if result.get("vehicle_type") in billable_types else "motorbike"
         vehicle_type = st.selectbox(
             "Loại xe",
-            list(config.VALID_VEHICLE_TYPES),
-            index=list(config.VALID_VEHICLE_TYPES).index(
-                vehicle_type_value(result.get("vehicle_type"))
-            ),
+            billable_types,
+            index=billable_types.index(default_vtype),
         )
         note = st.text_area("Ghi chú", value="")
         submitted = st.form_submit_button("Xác nhận mở cổng")
@@ -323,7 +333,8 @@ def render_gate_result(
         st.session_state[f"{key}_barrier_open"] = False
         st.error("Yêu cầu bị từ chối.")
     elif decision == "MANUAL_CONFIRM":
-        st.session_state[f"{key}_barrier_open"] = False
+        if not st.session_state.get(f"{key}_manual_success", False):
+            st.session_state[f"{key}_barrier_open"] = False
         if lane == "IN":
             show_manual_entry_form(key, result, image_bgr)
         else:
@@ -403,6 +414,7 @@ def gate_lane(title: str, key: str, lane: str) -> None:
                         st.session_state[f"{key}_result"] = result
                         st.session_state[f"{key}_image"] = image_bgr
                         st.session_state[f"{key}_is_video"] = True
+                        st.session_state[f"{key}_manual_success"] = False
             elif image_bgr is None:
                 st.warning("Vui lòng chọn hoặc chụp ảnh.")
             else:
@@ -416,6 +428,7 @@ def gate_lane(title: str, key: str, lane: str) -> None:
                     st.session_state[f"{key}_result"] = result
                     st.session_state[f"{key}_image"] = image_bgr
                     st.session_state[f"{key}_is_video"] = False
+                    st.session_state[f"{key}_manual_success"] = False
 
         result = st.session_state.get(f"{key}_result")
         if isinstance(result, dict):
@@ -460,7 +473,7 @@ def parking_tab() -> None:
     with st.expander("Thêm vé tháng"):
         with st.form("add_ticket_form"):
             plate = st.text_input("Biển số")
-            vehicle_type = st.selectbox("Loại xe", list(config.VALID_VEHICLE_TYPES))
+            vehicle_type = st.selectbox("Loại xe", ["car", "motorbike"])
             owner = st.text_input("Chủ xe")
             start_date = st.date_input("Ngày bắt đầu", value=date.today())
             end_date = st.date_input("Ngày kết thúc", value=date.today() + timedelta(days=30))
@@ -489,7 +502,7 @@ def parking_tab() -> None:
             plate = st.text_input("Biển số mới")
             vehicle_type = st.selectbox(
                 "Loại xe mới",
-                list(config.VALID_VEHICLE_TYPES),
+                ["car", "motorbike"],
                 key="update_vehicle",
             )
             owner = st.text_input("Chủ xe mới")
@@ -505,7 +518,7 @@ def parking_tab() -> None:
                 ok, _ = backend_call(
                     db.update_monthly_ticket,
                     int(ticket_id),
-                    plate=plate.strip(),
+                    plate_number=plate.strip(),
                     vehicle_type=vehicle_type,
                     owner=owner.strip(),
                     start_date=start_date.isoformat(),
@@ -596,7 +609,7 @@ def stats_tab() -> None:
             date_to = date_range[1].isoformat()
         else:
             date_from = date_to = None
-        mode_options = ["Tất cả", "AUTO_OPEN", "MANUAL_CONFIRM", "DENY"]
+        mode_options = ["Tất cả", "AUTO", "MANUAL"]
         mode_label = st.selectbox("Chế độ", mode_options)
         mode = None if mode_label == "Tất cả" else mode_label
         vehicle_type_label = st.selectbox(
@@ -625,7 +638,7 @@ def stats_tab() -> None:
         columns[0].metric("Xe ô tô đang gửi", stats.get("active_cars", 0))
         columns[1].metric("Xe máy đang gửi", stats.get("active_motorbikes", 0))
         columns[2].metric("Doanh thu hôm nay", f"{stats.get('today_revenue', 0):,.0f} đ")
-        columns[3].metric("Tỷ lệ tự động", f"{stats.get('auto_rate', 0.0):.1%}")
+        columns[3].metric("Tỷ lệ tự động", f"{stats.get('auto_rate', 0.0):.1f}%")
 
     st.markdown("#### Biểu đồ")
     build_history_charts(history)

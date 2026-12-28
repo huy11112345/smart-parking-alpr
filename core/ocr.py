@@ -4,13 +4,20 @@ from typing import Any
 
 import cv2
 import numpy as np
-from fast_plate_ocr import LicensePlateRecognizer
 
 from core.postprocess import make_plate_key, normalize_vn_plate
 from core.preprocess import preprocess_plate
 
-# Model CCT-S v2 chuyên đọc biển số 1 dòng & 2 dòng (chạy rất nhanh trên CPU)
-_recognizer = LicensePlateRecognizer("cct-s-v2-global-model")
+# Model CCT-S v2 chuyên đọc biển số 1 dòng & 2 dòng (nạp lười Singleton để khởi động app nhanh)
+_recognizer: Any = None
+
+
+def _get_recognizer() -> Any:
+    global _recognizer
+    if _recognizer is None:
+        from fast_plate_ocr import LicensePlateRecognizer
+        _recognizer = LicensePlateRecognizer("cct-s-v2-global-model")
+    return _recognizer
 
 SQUARE_ASPECT_THRESHOLD = 2.2   # w / h < 2.2 => biển vuông 2 dòng
 
@@ -52,7 +59,7 @@ def recognize_plate(plate_crop: Any) -> dict[str, Any]:
         else cv2.cvtColor(processed, cv2.COLOR_GRAY2RGB)
     )
 
-    output = _recognizer.run(rgb, return_confidence=True)
+    output = _get_recognizer().run(rgb, return_confidence=True)
     raw_text, ocr_conf = _extract_text_and_conf(output)
     plate_number, is_valid = normalize_vn_plate(raw_text)
 

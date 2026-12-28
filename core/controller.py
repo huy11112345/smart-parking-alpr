@@ -99,26 +99,27 @@ def process_entry(image_bgr: Any, auto_threshold: float | None = None) -> dict[s
     is_valid_format = bool(ocr.get("is_valid_format", False))
     combined_conf = min(plate_conf, ocr_conf)
 
-    # 1. Kiểm tra sức chứa bãi theo loại xe
-    cap = db_mod.check_capacity(vehicle_type)
-    if not cap.get("available", True):
-        reason = f"Bãi đỗ xe đã hết chỗ cho loại xe '{vehicle_type}' ({cap.get('used', 0)}/{cap.get('max_cap', 0)})."
-        _safe_log("DENY", f"[Làn Vào] {reason}", plate=plate_key or None, user="system")
-        return {
-            "decision": "DENY",
-            "reason": reason,
-            "vehicle_type": vehicle_type,
-            "plate_number": plate_number,
-            "plate_key": plate_key,
-            "ocr_conf": round(ocr_conf, 2),
-            "plate_conf": round(plate_conf, 2),
-            "is_monthly": False,
-            "session_id": None,
-            "entry_image_path": entry_image_path,
-            "barrier_state": "CLOSED",
-            "annotated_image": annotated_image,
-            "plate_crop": plate_crop,
-        }
+    # 1. Kiểm tra sức chứa bãi theo loại xe (chỉ kiểm tra khi đã phân loại được car / motorbike)
+    if vehicle_type in ("car", "motorbike"):
+        cap = db_mod.check_capacity(vehicle_type)
+        if not cap.get("available", True):
+            reason = f"Bãi đỗ xe đã hết chỗ cho loại xe '{vehicle_type}' ({cap.get('used', 0)}/{cap.get('max_cap', 0)})."
+            _safe_log("DENY", f"[Làn Vào] {reason}", plate=plate_key or None, user="system")
+            return {
+                "decision": "DENY",
+                "reason": reason,
+                "vehicle_type": vehicle_type,
+                "plate_number": plate_number,
+                "plate_key": plate_key,
+                "ocr_conf": round(ocr_conf, 2),
+                "plate_conf": round(plate_conf, 2),
+                "is_monthly": False,
+                "session_id": None,
+                "entry_image_path": entry_image_path,
+                "barrier_state": "CLOSED",
+                "annotated_image": annotated_image,
+                "plate_crop": plate_crop,
+            }
 
     # 2. Kiểm tra xe đã có phiên đang gửi trong bãi (trùng biển)
     if plate_key:
@@ -146,8 +147,8 @@ def process_entry(image_bgr: Any, auto_threshold: float | None = None) -> dict[s
     ticket = db_mod.get_monthly_ticket(plate_key) if plate_key else None
     is_monthly = ticket is not None
 
-    # 4. Phân luồng Tự động vs Bán tự động
-    if is_valid_format and plate_key and combined_conf >= threshold:
+    # 4. Phân luồng Tự động vs Bán tự động (bắt buộc xác định được car/motorbike mới tự động mở)
+    if vehicle_type in ("car", "motorbike") and is_valid_format and plate_key and combined_conf >= threshold:
         session_id = db_mod.create_entry_session(
             plate=plate_number,
             vehicle_type=vehicle_type,
@@ -176,7 +177,9 @@ def process_entry(image_bgr: Any, auto_threshold: float | None = None) -> dict[s
         }
 
     # Chuyển Bán tự động
-    if not is_valid_format or not plate_key:
+    if vehicle_type not in ("car", "motorbike"):
+        reason = "Chưa xác định được loại xe (ô tô / xe máy) — cần nhân viên chọn loại xe và xác nhận."
+    elif not is_valid_format or not plate_key:
         reason = f"Biển số '{plate_number}' không đúng định dạng Việt Nam — cần nhân viên kiểm tra."
     else:
         reason = f"Độ tin cậy ({combined_conf:.2f}) thấp hơn ngưỡng tự động ({threshold:.2f}) — cần nhân viên xác nhận."
@@ -429,6 +432,19 @@ def confirm_manual_entry(
             "barrier_state": "CLOSED",
             "plate_number": plate_clean,
             "plate_key": "",
+            "vehicle_type": vtype,
+            "session_id": None,
+            "note": note,
+        }
+
+    if vtype not in ("car", "motorbike"):
+        return {
+            "status": "DENIED",
+            "decision": "DENY",
+            "reason": "Vui lòng chọn loại xe là ô tô ('car') hoặc xe máy ('motorbike').",
+            "barrier_state": "CLOSED",
+            "plate_number": plate_clean,
+            "plate_key": plate_key,
             "vehicle_type": vtype,
             "session_id": None,
             "note": note,

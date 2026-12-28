@@ -558,9 +558,10 @@ def update_monthly_ticket(ticket_id: int, **fields: Any) -> None:
                 raise ValueError(f"Không tìm thấy vé tháng ID={ticket_id}.")
 
             updates: dict[str, Any] = {}
-            for key, val in fields.items():
+            for raw_key, val in fields.items():
+                key = "plate_number" if raw_key == "plate" else raw_key
                 if key not in allowed:
-                    raise ValueError(f"Không hỗ trợ cập nhật trường: {key!r}")
+                    raise ValueError(f"Không hỗ trợ cập nhật trường: {raw_key!r}")
                 if key == "plate_number":
                     pnum = str(val).strip().upper()
                     pkey = make_plate_key(pnum)

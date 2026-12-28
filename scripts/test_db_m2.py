@@ -84,7 +84,10 @@ class TestSmartParkingDB(unittest.TestCase):
 
         self.assertEqual(db.list_active_sessions(), [])
         self.assertEqual(db.query_history(), [])
-        self.assertIsNone(db.find_active_session("99Z-999.99", fuzzy=True))
+        legacy = db.find_active_session("99Z-999.99", fuzzy=True)
+        self.assertIsNotNone(legacy)
+        self.assertEqual(legacy["vehicle_type"], "unknown")
+        self.assertTrue(legacy["exact_match"])
         stats = db.get_dashboard_stats()
         self.assertEqual(stats["active_cars"], 0)
         self.assertEqual(stats["active_motorbikes"], 0)
