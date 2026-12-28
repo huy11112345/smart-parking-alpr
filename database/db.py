@@ -1,5 +1,6 @@
 """TV4: Cơ sở dữ liệu SQLite và logic nghiệp vụ bãi đỗ xe."""
 
+import calendar
 from contextlib import closing
 import csv
 from datetime import date, datetime
@@ -291,6 +292,31 @@ def create_entry_session(
             return int(cur.lastrowid)
 
 
+def find_candidate_sessions(plate: str, max_dist: int = FUZZY_MAX_DISTANCE) -> list[dict[str, Any]]:
+    """Trả về danh sách ứng viên phiên đang gửi có khoảng cách Levenshtein <= max_dist trên plate_key."""
+    plate_key = make_plate_key(plate)
+    if not plate_key or max_dist < 0:
+        return []
+
+    with closing(_get_conn(DB_PATH)) as conn:
+        rows = conn.execute(
+            """
+            SELECT * FROM parking_sessions
+            WHERE status = 'IN'
+            ORDER BY entry_time DESC, id DESC
+            """
+        ).fetchall()
+
+    candidates: list[dict[str, Any]] = []
+    for row in rows:
+        dist = _levenshtein(plate_key, row["plate_key"], max_dist=max_dist)
+        if dist <= max_dist:
+            candidates.append({**dict(row), "distance": dist, "exact_match": dist == 0})
+
+    candidates.sort(key=lambda item: (item["distance"], -item["id"]))
+    return candidates
+
+
 def find_active_session(plate: str, fuzzy: bool = True) -> dict[str, Any] | None:
     """Tìm phiên gửi xe đang ở trong bãi trên plate_key (ưu tiên khớp chính xác, fallback Levenshtein)."""
     plate_key = make_plate_key(plate)
@@ -302,7 +328,6 @@ def find_active_session(plate: str, fuzzy: bool = True) -> dict[str, Any] | None
             """
             SELECT * FROM parking_sessions
             WHERE status = 'IN'
-              AND vehicle_type IN ('car', 'motorbike')
               AND plate_key = ?
             ORDER BY id DESC LIMIT 1
             """,
@@ -311,25 +336,11 @@ def find_active_session(plate: str, fuzzy: bool = True) -> dict[str, Any] | None
         if exact:
             return {**dict(exact), "exact_match": True, "distance": 0}
 
-        if not fuzzy:
-            return None
+    if not fuzzy:
+        return None
 
-        rows = conn.execute(
-            """
-            SELECT * FROM parking_sessions
-            WHERE status = 'IN' AND vehicle_type IN ('car', 'motorbike')
-            ORDER BY id DESC
-            """
-        ).fetchall()
-
-    best_match: dict[str, Any] | None = None
-    best_dist = FUZZY_MAX_DISTANCE + 1
-    for row in rows:
-        dist = _levenshtein(plate_key, row["plate_key"], max_dist=FUZZY_MAX_DISTANCE)
-        if dist < best_dist:
-            best_dist = dist
-            best_match = {**dict(row), "exact_match": False, "distance": dist}
-    return best_match
+    candidates = find_candidate_sessions(plate_key, max_dist=FUZZY_MAX_DISTANCE)
+    return candidates[0] if candidates else None
 
 
 def calculate_fee(session: dict[str, Any], exit_time: datetime) -> int:
@@ -582,6 +593,37 @@ def update_monthly_ticket(ticket_id: int, **fields: Any) -> None:
                 conn.execute(f"UPDATE monthly_tickets SET {set_clause} WHERE id = ?", params)
             except sqlite3.IntegrityError as exc:
                 raise ValueError("Biển số cập nhật bị trùng với vé tháng khác.") from exc
+
+
+def renew_monthly_ticket(ticket_id: int, months: int) -> dict[str, Any]:
+    """Gia hạn vé tháng thêm số tháng chỉ định và trả về bản ghi đã cập nhật."""
+    if isinstance(months, bool) or not isinstance(months, int) or months < 1:
+        raise ValueError("Số tháng gia hạn phải là số nguyên >= 1.")
+
+    with closing(_get_conn(DB_PATH)) as conn:
+        with conn:
+            row = conn.execute(
+                "SELECT * FROM monthly_tickets WHERE id = ?",
+                (int(ticket_id),),
+            ).fetchone()
+            if not row:
+                raise ValueError(f"Không tìm thấy vé tháng ID={ticket_id}.")
+
+            anchor = max(date.fromisoformat(str(row["end_date"]).strip()[:10]), date.today())
+            total_months = (anchor.month - 1) + months
+            year = anchor.year + total_months // 12
+            month = total_months % 12 + 1
+            new_end = date(year, month, min(anchor.day, calendar.monthrange(year, month)[1]))
+
+            conn.execute(
+                "UPDATE monthly_tickets SET end_date = ?, is_active = 1 WHERE id = ?",
+                (new_end.isoformat(), int(ticket_id)),
+            )
+            updated = conn.execute(
+                "SELECT * FROM monthly_tickets WHERE id = ?",
+                (int(ticket_id),),
+            ).fetchone()
+            return dict(updated)    
 
 
 def delete_monthly_ticket(ticket_id: int) -> None:
