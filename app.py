@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import plotly.express as px
 import streamlit as st
-from PIL import Image, ImageDraw
+from PIL import Image
 
 import config
 from core import controller
@@ -38,24 +38,42 @@ def backend_call(function: Any, *args: Any, **kwargs: Any) -> tuple[bool, Any]:
     try:
         return True, function(*args, **kwargs)
     except NotImplementedError as exc:
-        st.warning(f"Chức năng backend chưa hoàn thiện: {exc}")
+        st.warning(
+            "Chức năng backend chưa hoàn thiện (TODO TV1-TV4). "
+            f"Chi tiết: {exc}"
+        )
+    except FileNotFoundError as exc:
+        st.error(
+            "Thiếu file cần thiết. Kiểm tra models/best_plate.pt, "
+            "models/yolov8n.pt hoặc file dữ liệu được backend yêu cầu. "
+            f"Chi tiết: {exc}"
+        )
+    except (ModuleNotFoundError, ImportError) as exc:
+        st.error(
+            "Thiếu thư viện backend. Cài ultralytics, opencv-python và "
+            "fast-plate-ocr theo requirements.txt rồi chạy lại. "
+            f"Chi tiết: {exc}"
+        )
     except Exception as exc:
         st.error(f"Lỗi backend: {exc}")
     return False, None
 
 
-def sample_image(plate: str) -> Image.Image:
-    """Vẽ ảnh xe mẫu kèm biển số."""
-    img = Image.new("RGB", (640, 360), "#cfd8e3")
-    draw = ImageDraw.Draw(img)
-    draw.rectangle([0, 280, 640, 360], fill="#6b7280")
-    draw.rounded_rectangle([140, 90, 500, 290], radius=40, fill="#1f3a5f")
-    draw.rounded_rectangle([195, 110, 445, 180], radius=16, fill="#a9c4e2")
-    for x in (170, 410):
-        draw.ellipse([x, 260, x + 60, 320], fill="#111827")
-    draw.rectangle([240, 215, 400, 260], fill="white", outline="black", width=3)
-    draw.text((320, 237), plate, fill="black", anchor="mm", font_size=26)
-    return img
+def models_ready() -> bool:
+    """Kiểm tra hai trọng số bắt buộc trước khi gọi AI thật."""
+    missing = [
+        str(path)
+        for path in (config.PLATE_MODEL_PATH, config.COCO_MODEL_PATH)
+        if not path.exists()
+    ]
+    if missing:
+        st.warning(
+            "Thiếu mô hình AI. Đặt models/best_plate.pt và models/yolov8n.pt "
+            "vào thư mục models/ của dự án rồi chạy lại. "
+            "Thiếu: " + ", ".join(missing)
+        )
+        return False
+    return True
 
 
 def pil_to_bgr(image: Image.Image) -> np.ndarray:
@@ -181,13 +199,14 @@ def show_manual_entry_form(key: str, result: dict[str, Any], image_bgr: np.ndarr
         elif image_bgr is None:
             st.warning("Không có ảnh để xác nhận.")
         else:
-            ok, response = backend_call(
-                controller.confirm_manual_entry,
-                plate.strip(),
-                vehicle_type,
-                image_bgr,
-                note,
-            )
+            with st.spinner("Đang xác nhận thủ công..."):
+                ok, response = backend_call(
+                    controller.confirm_manual_entry,
+                    plate.strip(),
+                    vehicle_type,
+                    image_bgr,
+                    note,
+                )
             if ok:
                 st.session_state[f"{key}_manual_success"] = True
                 st.session_state[f"{key}_barrier_open"] = True
@@ -273,13 +292,14 @@ def show_manual_exit_form(
         elif image_bgr is None:
             st.warning("Không có ảnh để xác nhận.")
         else:
-            ok, _ = backend_call(
-                controller.confirm_manual_exit,
-                int(session_id),
-                final_plate.strip(),
-                image_bgr,
-                note,
-            )
+            with st.spinner("Đang xác nhận thủ công..."):
+                ok, _ = backend_call(
+                    controller.confirm_manual_exit,
+                    int(session_id),
+                    final_plate.strip(),
+                    image_bgr,
+                    note,
+                )
             if ok:
                 st.session_state[f"{key}_manual_success"] = True
                 st.session_state[f"{key}_barrier_open"] = True
@@ -301,11 +321,14 @@ def render_gate_result(
     st.write(result.get("reason", ""))
 
     annotated = result.get("annotated_image")
+    plate_crop = result.get("plate_crop")
     if annotated is None and is_video:
         st.warning("Không chọn được khung hình phù hợp từ video")
     else:
         show_image(annotated, "Ảnh gắn khung")
-    show_image(result.get("plate_crop"), "Ảnh cắt biển số")
+    if plate_crop is None and decision == "MANUAL_CONFIRM":
+        st.warning("Không có ảnh cắt biển số; cần xác nhận tay.")
+    show_image(plate_crop, "Ảnh cắt biển số")
 
     if lane == "OUT":
         left, right = st.columns(2)
@@ -315,6 +338,10 @@ def render_gate_result(
             show_image(annotated, "Ảnh lúc ra")
         st.metric("Thời gian gửi (phút)", result.get("duration_minutes", 0))
         st.metric("Phí", f"{result.get('fee', 0):,.0f} đ")
+        monthly_status = result.get("monthly_status")
+        if monthly_status is None:
+            monthly_status = "Có vé tháng" if result.get("is_monthly") else "Vé lượt"
+        st.write(f"Trạng thái vé: {monthly_status}")
 
     if decision == "AUTO_OPEN":
         st.session_state[f"{key}_barrier_open"] = True
@@ -338,18 +365,14 @@ def gate_lane(title: str, key: str, lane: str) -> None:
         st.markdown(f"#### {title}")
         source = st.radio(
             "Nguồn dữ liệu",
-            ["Ảnh mẫu", "Tải ảnh", "Video", "Webcam"],
+            ["Tải ảnh", "Video", "Webcam"],
             horizontal=True,
             key=f"{key}_source",
         )
         image_bgr: np.ndarray | None = None
         video_file = None
 
-        if source == "Ảnh mẫu":
-            image = sample_image("51F-123.45" if lane == "IN" else "59A-678.90")
-            show_image(image)
-            image_bgr = pil_to_bgr(image)
-        elif source == "Tải ảnh":
+        if source == "Tải ảnh":
             uploaded = st.file_uploader(
                 "Chọn ảnh xe",
                 type=["jpg", "jpeg", "png"],
@@ -374,6 +397,8 @@ def gate_lane(title: str, key: str, lane: str) -> None:
             if source == "Video":
                 if video_file is None:
                     st.warning("Vui lòng chọn video.")
+                elif not models_ready():
+                    pass
                 else:
                     temp_path: Path | None = None
                     ok = False
@@ -407,11 +432,15 @@ def gate_lane(title: str, key: str, lane: str) -> None:
                 st.warning("Vui lòng chọn hoặc chụp ảnh.")
             else:
                 function = controller.process_entry if lane == "IN" else controller.process_exit
-                ok, result = backend_call(
-                    function,
-                    image_bgr,
-                    auto_threshold=config.AUTO_THRESHOLD,
-                )
+                if not models_ready():
+                    ok, result = False, None
+                else:
+                    with st.spinner("Đang nhận diện bằng AI..."):
+                        ok, result = backend_call(
+                            function,
+                            image_bgr,
+                            auto_threshold=config.AUTO_THRESHOLD,
+                        )
                 if ok:
                     st.session_state[f"{key}_result"] = result
                     st.session_state[f"{key}_image"] = image_bgr
