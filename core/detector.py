@@ -331,40 +331,42 @@ def _compute_sharpness(crop_bgr: np.ndarray) -> float:
     return float(cv2.Laplacian(gray, cv2.CV_64F).var())
 
 
-def detect_vehicle_and_plate(image_bgr: Any) -> dict[str, Any]:
-    """Phát hiện loại xe và vùng biển số từ ảnh BGR theo Interface Contract.
+def _is_valid_image(image_bgr: Any) -> bool:
+    """Kiểm tra đầu vào có phải ảnh numpy hợp lệ (không rỗng, ít nhất 2 chiều) hay không."""
+    return (
+        image_bgr is not None
+        and isinstance(image_bgr, np.ndarray)
+        and image_bgr.size > 0
+        and image_bgr.ndim >= 2
+    )
 
-    Quy tắc ánh xạ nhãn COCO về hợp đồng chung:
-        - motorcycle -> "motorbike"
-        - car, bus, truck -> "car"
-        - còn lại -> "unknown"
 
-    Trả về dict gồm:
-        vehicle_type, vehicle_conf, plate_crop, plate_bbox, plate_conf, annotated_image.
-    """
-    if image_bgr is None or not isinstance(image_bgr, np.ndarray) or image_bgr.size == 0 or image_bgr.ndim < 2:
-        return _empty_result(annotated_image=None)
-
+def _detect_primary_plate(image_bgr: np.ndarray, plate_model: Any) -> dict[str, Any]:
+    """Chạy duy nhất mô hình phát hiện biển số, chọn biển chính và cắt vùng biển số kèm padding."""
     img_h, img_w = image_bgr.shape[:2]
-    coco_model, plate_model = _get_models()
-
-    # 1. Phát hiện biển số trước để ưu tiên chọn đúng phương tiện chứa/gần biển số nhất
     plate_results = plate_model(image_bgr, conf=PLATE_CONF_THRESHOLD, imgsz=PLATE_IMGSZ, verbose=False)
     plate_dets = _extract_detections(plate_results[0], img_w, img_h) if plate_results else []
     primary_plate = _select_primary_plate(plate_dets, img_w, img_h)
 
-    plate_bbox: tuple[int, int, int, int] | None = None
-    plate_conf: float = 0.0
-    plate_crop: np.ndarray | None = None
-    if primary_plate is not None:
-        plate_bbox = primary_plate["bbox"]
-        plate_conf = primary_plate["conf"]
-        plate_crop = _crop_plate_with_padding(image_bgr, plate_bbox, padding_ratio=PLATE_PADDING_RATIO)
-        if plate_crop is None:
-            plate_bbox = None
-            plate_conf = 0.0
+    if primary_plate is None:
+        return {"plate_bbox": None, "plate_conf": 0.0, "plate_crop": None}
 
-    # 2. Phát hiện loại phương tiện bằng YOLO COCO (gọi 1 lần ở conf=0.10 để phục vụ phân loại 3 bậc)
+    plate_bbox = primary_plate["bbox"]
+    plate_conf = primary_plate["conf"]
+    plate_crop = _crop_plate_with_padding(image_bgr, plate_bbox, padding_ratio=PLATE_PADDING_RATIO)
+    if plate_crop is None:
+        return {"plate_bbox": None, "plate_conf": 0.0, "plate_crop": None}
+
+    return {"plate_bbox": plate_bbox, "plate_conf": plate_conf, "plate_crop": plate_crop}
+
+
+def _detect_primary_vehicle(
+    image_bgr: np.ndarray,
+    coco_model: Any,
+    plate_bbox: tuple[int, int, int, int] | None,
+) -> dict[str, Any] | None:
+    """Chạy mô hình YOLO COCO đúng 1 lần ở ngưỡng conf=0.10 để phục vụ phân loại phương tiện 3 bậc."""
+    img_h, img_w = image_bgr.shape[:2]
     coco_results = coco_model(
         image_bgr,
         conf=VEHICLE_FALLBACK_CONF_THRESHOLD,
@@ -373,12 +375,21 @@ def detect_vehicle_and_plate(image_bgr: Any) -> dict[str, Any]:
         verbose=False,
     )
     coco_dets = _extract_detections(coco_results[0], img_w, img_h) if coco_results else []
-    primary_vehicle = _select_primary_vehicle(coco_dets, plate_bbox)
+    return _select_primary_vehicle(coco_dets, plate_bbox)
 
+
+def _build_detection_result(
+    image_bgr: np.ndarray,
+    primary_vehicle: dict[str, Any] | None,
+    plate_bbox: tuple[int, int, int, int] | None,
+    plate_conf: float,
+    plate_crop: np.ndarray | None,
+) -> dict[str, Any]:
+    """Vẽ khung kết quả lên bản sao ảnh gốc và đóng gói dict theo Interface Contract."""
+    img_h, img_w = image_bgr.shape[:2]
     vehicle_type = primary_vehicle["vehicle_type"] if primary_vehicle is not None else "unknown"
     vehicle_conf = primary_vehicle["conf"] if primary_vehicle is not None else 0.0
 
-    # 3. Vẽ khung kết quả lên bản sao ảnh gốc để hiển thị trên Streamlit
     annotated_image = image_bgr.copy()
     scale = max(img_w, img_h) / 1000.0
     thickness = max(2, int(round(2.5 * scale)))
@@ -422,42 +433,79 @@ def detect_vehicle_and_plate(image_bgr: Any) -> dict[str, Any]:
     }
 
 
+def detect_vehicle_and_plate(image_bgr: Any) -> dict[str, Any]:
+    """Phát hiện loại xe và vùng biển số từ ảnh BGR theo Interface Contract.
+
+    Quy tắc ánh xạ nhãn COCO về hợp đồng chung:
+        - motorcycle -> "motorbike"
+        - car, bus, truck -> "car"
+        - còn lại -> "unknown"
+
+    Trả về dict gồm:
+        vehicle_type, vehicle_conf, plate_crop, plate_bbox, plate_conf, annotated_image.
+    """
+    if not _is_valid_image(image_bgr):
+        return _empty_result(annotated_image=None)
+
+    coco_model, plate_model = _get_models()
+
+    # 1. Phát hiện biển số trước để ưu tiên chọn đúng phương tiện chứa/gần biển số nhất
+    plate_info = _detect_primary_plate(image_bgr, plate_model)
+
+    # 2. Phát hiện loại phương tiện bằng YOLO COCO (gọi 1 lần ở conf=0.10 để phục vụ phân loại 3 bậc)
+    primary_vehicle = _detect_primary_vehicle(image_bgr, coco_model, plate_info["plate_bbox"])
+
+    # 3. Vẽ khung kết quả lên bản sao ảnh gốc để hiển thị trên Streamlit
+    return _build_detection_result(
+        image_bgr=image_bgr,
+        primary_vehicle=primary_vehicle,
+        plate_bbox=plate_info["plate_bbox"],
+        plate_conf=plate_info["plate_conf"],
+        plate_crop=plate_info["plate_crop"],
+    )
+
+
 def select_best_frame(frames: list[Any]) -> tuple[Any, dict[str, Any]]:
-    """Chọn khung hình tốt nhất từ danh sách khung hình video (đã lấy mẫu 3-5 fps).
+    """Chọn khung hình tốt nhất từ danh sách khung hình video (đã lấy mẫu 3-5 fps) theo 2 pha:
 
-    Chấm điểm tổng hợp cho các khung hình phát hiện được biển số dựa trên 3 yếu tố:
-        - Độ tin cậy phát hiện biển số (plate_conf)
-        - Độ nét vùng biển số theo phương sai Laplacian (loại mờ chuyển động)
-        - Diện tích khung biển số w * h (ưu tiên xe tiến gần camera)
-
-    Nếu không khung nào có biển số, trả về khung có độ tin cậy phương tiện cao nhất
-    (hoặc khung giữa nếu hòa) kèm kết quả plate_crop = None để controller chuyển MANUAL_CONFIRM.
+    - Pha 1 (Quét nhanh biển số): Chỉ chạy plate_model trên các frame hợp lệ để chọn
+      primary_plate, cắt plate_crop và chấm điểm (0.45 * conf + 0.35 * norm_sharpness + 0.20 * norm_area).
+    - Pha 2 (Hoàn thiện đúng 1 khung tốt nhất):
+      * Nếu có ít nhất 1 frame có biển số: chạy coco_model (conf=0.10, lọc 3 bậc) và vẽ
+        annotated_image đúng 1 lần duy nhất trên khung hình điểm cao nhất.
+      * Nếu KHÔNG frame nào có biển số (fallback): chạy coco_model trên các frame hợp lệ để chọn
+        frame có vehicle_conf cao nhất (hòa thì lấy khung giữa) kèm plate_crop = None.
     """
     if not frames:
         return None, _empty_result(annotated_image=None)
 
+    valid_frames = [(idx, frame) for idx, frame in enumerate(frames) if _is_valid_image(frame)]
+    if not valid_frames:
+        mid_idx = len(frames) // 2
+        return frames[mid_idx], _empty_result(annotated_image=None)
+
+    coco_model, plate_model = _get_models()
+
+    # Pha 1: Quét nhanh bằng plate_model trên toàn bộ khung hình hợp lệ
     candidates: list[dict[str, Any]] = []
-    all_results: list[tuple[int, Any, dict[str, Any]]] = []
-
-    for idx, frame in enumerate(frames):
-        det = detect_vehicle_and_plate(frame)
-        all_results.append((idx, frame, det))
-
-        if det["plate_crop"] is not None and det["plate_bbox"] is not None:
-            x1, y1, x2, y2 = det["plate_bbox"]
+    for idx, frame in valid_frames:
+        plate_info = _detect_primary_plate(frame, plate_model)
+        if plate_info["plate_crop"] is not None and plate_info["plate_bbox"] is not None:
+            x1, y1, x2, y2 = plate_info["plate_bbox"]
             area = float(max(0, x2 - x1) * max(0, y2 - y1))
-            sharpness = _compute_sharpness(det["plate_crop"])
+            sharpness = _compute_sharpness(plate_info["plate_crop"])
             candidates.append(
                 {
                     "idx": idx,
                     "frame": frame,
-                    "det": det,
-                    "conf": float(det["plate_conf"]),
+                    "plate_info": plate_info,
+                    "conf": float(plate_info["plate_conf"]),
                     "sharpness": sharpness,
                     "area": area,
                 }
             )
 
+    # Pha 2a: Có biển số -> chỉ chạy coco_model & vẽ annotated_image đúng 1 lần trên frame tốt nhất
     if candidates:
         max_sharpness = max(c["sharpness"] for c in candidates)
         max_area = max(c["area"] for c in candidates)
@@ -473,12 +521,42 @@ def select_best_frame(frames: list[Any]) -> tuple[Any, dict[str, Any]]:
             return (score, c["conf"], c["sharpness"])
 
         best = max(candidates, key=_composite_score)
-        return best["frame"], best["det"]
+        best_frame = best["frame"]
+        plate_info = best["plate_info"]
+        primary_vehicle = _detect_primary_vehicle(best_frame, coco_model, plate_info["plate_bbox"])
+        best_det = _build_detection_result(
+            image_bgr=best_frame,
+            primary_vehicle=primary_vehicle,
+            plate_bbox=plate_info["plate_bbox"],
+            plate_conf=plate_info["plate_conf"],
+            plate_crop=plate_info["plate_crop"],
+        )
+        return best_frame, best_det
 
-    # Không khung nào phát hiện được biển số: ưu tiên khung thấy xe rõ nhất, mặc định khung giữa
+    # Pha 2b (Fallback): Không khung nào có biển số -> chạy coco_model để ưu tiên khung thấy xe rõ nhất
     mid_idx = len(frames) // 2
-    _, best_frame, best_det = max(
-        all_results,
-        key=lambda item: (item[2]["vehicle_conf"], -abs(item[0] - mid_idx)),
+    valid_map = {idx: frame for idx, frame in valid_frames}
+    fallback_candidates: list[tuple[int, Any, dict[str, Any] | None, float]] = []
+    for idx, frame in enumerate(frames):
+        if idx in valid_map:
+            primary_vehicle = _detect_primary_vehicle(frame, coco_model, plate_bbox=None)
+            v_conf = float(primary_vehicle["conf"]) if primary_vehicle is not None else 0.0
+            fallback_candidates.append((idx, frame, primary_vehicle, v_conf))
+        else:
+            fallback_candidates.append((idx, frame, None, 0.0))
+
+    best_idx, best_frame, best_vehicle, _ = max(
+        fallback_candidates,
+        key=lambda item: (item[3], -abs(item[0] - mid_idx)),
+    )
+    if best_idx not in valid_map:
+        return best_frame, _empty_result(annotated_image=None)
+
+    best_det = _build_detection_result(
+        image_bgr=best_frame,
+        primary_vehicle=best_vehicle,
+        plate_bbox=None,
+        plate_conf=0.0,
+        plate_crop=None,
     )
     return best_frame, best_det
