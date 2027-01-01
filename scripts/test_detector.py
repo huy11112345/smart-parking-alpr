@@ -278,15 +278,39 @@ def run_unit_tests() -> None:
 
         f0, f1, f2 = np.zeros((100, 100, 3), np.uint8), np.ones((100, 100, 3), np.uint8), np.full((100, 100, 3), 2, np.uint8)
         vmap = {id(f0): [(10, 10, 50, 50, 0.4, 2)], id(f1): [(10, 10, 50, 50, 0.85, 2)], id(f2): []}
-        det_mod._PLATE_MODEL = _FakeModel(lambda im, **kw: _FakeResult([], plate_names))
-        det_mod._COCO_MODEL = _FakeModel(lambda im, **kw: _FakeResult(vmap[id(im)], coco_names))
+        plate_fb = _FakeModel(lambda im, **kw: _FakeResult([], plate_names))
+        coco_fb = _FakeModel(lambda im, **kw: _FakeResult(vmap[id(im)], coco_names))
+        det_mod._PLATE_MODEL = plate_fb
+        det_mod._COCO_MODEL = coco_fb
         best_f2, best_r2 = det_mod.select_best_frame([f0, f1, f2])
         assert best_f2 is f1 and best_r2["plate_crop"] is None and abs(best_r2["vehicle_conf"] - 0.85) < 1e-6
+        assert plate_fb.calls == 3 and coco_fb.calls == 3
+
+        # 9. Tối ưu 2 pha: 5 frame có biển số -> plate_model gọi 5 lần, coco_model chỉ gọi đúng 1 lần
+        f_seq = [f_blur.copy(), f_tiny.copy(), f_blur.copy(), f_crisp.copy(), f_tiny.copy()]
+        seq_pmap = {
+            id(f_seq[0]): [(200, 250, 440, 370, 0.88, 0)],
+            id(f_seq[1]): [(200, 200, 260, 230, 0.90, 0)],
+            id(f_seq[2]): [(200, 250, 440, 370, 0.89, 0)],
+            id(f_seq[3]): [(200, 250, 440, 370, 0.91, 0)],
+            id(f_seq[4]): [(200, 200, 260, 230, 0.87, 0)],
+        }
+        plate_2p = _FakeModel(lambda im, **kw: _FakeResult(seq_pmap[id(im)], plate_names))
+        coco_2p = _FakeModel(lambda im, **kw: _FakeResult([(100, 100, 500, 450, 0.92, 2)], coco_names))
+        det_mod._PLATE_MODEL = plate_2p
+        det_mod._COCO_MODEL = coco_2p
+        best_2p, res_2p = det_mod.select_best_frame(f_seq)
+        assert best_2p is f_seq[3]
+        assert plate_2p.calls == 5, f"Kỳ vọng plate_model gọi 5 lần, thực tế {plate_2p.calls}"
+        assert coco_2p.calls == 1, f"Kỳ vọng coco_model gọi đúng 1 lần, thực tế {coco_2p.calls}"
+        assert abs(coco_2p.last_kwargs.get("conf", -1) - det_mod.VEHICLE_FALLBACK_CONF_THRESHOLD) < 1e-9
+        assert res_2p["vehicle_type"] == "car" and res_2p["annotated_image"] is not None
+        assert res_2p["plate_crop"] is not None
     finally:
         det_mod._COCO_MODEL = orig_coco
         det_mod._PLATE_MODEL = orig_plate
 
-    print("✅ Unit tests (8/8 nhóm: invalid, singleton, Bậc 1, Bậc 2 hit/reject, Bậc 3 car/unknown, edge, video): PASS!")
+    print("✅ Unit tests (9/9 nhóm: invalid, singleton, Bậc 1, Bậc 2 hit/reject, Bậc 3 car/unknown, edge, video, 2-phase): PASS!")
 
 
 def main() -> int:
